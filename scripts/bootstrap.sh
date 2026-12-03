@@ -13,7 +13,7 @@ ENVIRONMENT="dev"
 
 GITHUB_OWNER="prtkcse"
 
-GITHUB_REPOSITORY="secureflow-platform-spring-security-jwt"
+GITHUB_REPOSITORY="aws-secure-static-site-deployment"
 
 GITHUB_SUBJECT="repo:${GITHUB_OWNER}/${GITHUB_REPOSITORY}:ref:refs/heads/main"
 
