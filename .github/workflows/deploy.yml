@@ -1,0 +1,174 @@
+
+name: Deploy Static Website to AWS
+
+on:
+
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+
+  id-token: write
+
+  contents: read
+
+concurrency:
+
+  group: secure-static-site-deployment
+
+  cancel-in-progress: false
+
+env:
+
+  AWS_REGION: ap-southeast-2
+
+  STACK_NAME: secure-static-site-dev
+
+  PROJECT_NAME: securstatic
+
+  ENVIRONMENT: dev
+
+jobs:
+
+  deploy:
+
+    name: Deploy Website to AWS
+
+    runs-on: ubuntu-latest
+
+    environment: development
+
+    steps:
+
+      # -----------------------------------------
+      # CHECKOUT
+      # -----------------------------------------
+
+      - name: Checkout repository
+
+        uses: actions/checkout@v6
+
+      # -----------------------------------------
+      # CONFIGURE AWS OIDC
+      # -----------------------------------------
+
+      - name: Configure AWS credentials
+
+        uses: aws-actions/configure-aws-credentials@v6.3.1
+
+        with:
+
+          role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
+
+          role-session-name: GitHubActionsDeployment
+
+          aws-region: ${{ env.AWS_REGION }}
+
+      # -----------------------------------------
+      # VERIFY AWS IDENTITY
+      # -----------------------------------------
+
+      - name: Verify AWS identity
+
+        run: |
+          aws sts get-caller-identity
+
+      # -----------------------------------------
+      # VALIDATE CLOUDFORMATION
+      # -----------------------------------------
+
+      - name: Validate CloudFormation template
+
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://infrastructure/infrastructure.yml
+
+      # -----------------------------------------
+      # DEPLOY INFRASTRUCTURE
+      # -----------------------------------------
+
+      - name: Deploy CloudFormation stack
+
+        run: |
+
+          aws cloudformation deploy \
+            --template-file infrastructure/infrastructure.yml \
+            --stack-name $STACK_NAME \
+            --parameter-overrides \
+              ProjectName=$PROJECT_NAME \
+              Environment=$ENVIRONMENT \
+            --no-fail-on-empty-changeset \
+            --tags \
+              Project=SecureStaticSite \
+              Environment=$ENVIRONMENT
+
+      # -----------------------------------------
+      # RETRIEVE CLOUDFORMATION OUTPUTS
+      # -----------------------------------------
+
+      - name: Retrieve infrastructure outputs
+
+        id: infrastructure
+
+        run: |
+
+          OUTPUTS=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query "Stacks[0].Outputs" \
+            --output json)
+
+          BUCKET_NAME=$(echo "$OUTPUTS" | \
+            jq -r '.[] | select(.OutputKey=="WebsiteBucketName") | .OutputValue')
+
+          DISTRIBUTION_ID=$(echo "$OUTPUTS" | \
+            jq -r '.[] | select(.OutputKey=="CloudFrontDistributionId") | .OutputValue')
+
+          WEBSITE_URL=$(echo "$OUTPUTS" | \
+            jq -r '.[] | select(.OutputKey=="WebsiteURL") | .OutputValue')
+
+          echo "bucket_name=$BUCKET_NAME" >> "$GITHUB_OUTPUT"
+
+          echo "distribution_id=$DISTRIBUTION_ID" >> "$GITHUB_OUTPUT"
+
+          echo "website_url=$WEBSITE_URL" >> "$GITHUB_OUTPUT"
+
+      # -----------------------------------------
+      # DEPLOY STATIC FILES TO S3
+      # -----------------------------------------
+
+      - name: Upload website to S3
+
+        run: |
+
+          aws s3 sync website/ \
+            s3://${{ steps.infrastructure.outputs.bucket_name }}/ \
+            --delete \
+            --cache-control "public,max-age=3600"
+
+      # -----------------------------------------
+      # CACHE INVALIDATION
+      # -----------------------------------------
+
+      - name: Invalidate CloudFront cache
+
+        run: |
+
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ steps.infrastructure.outputs.distribution_id }} \
+            --paths "/*"
+
+      # -----------------------------------------
+      # DISPLAY DEPLOYMENT URL
+      # -----------------------------------------
+
+      - name: Deployment summary
+
+        run: |
+
+          echo "## Deployment Successful" >> $GITHUB_STEP_SUMMARY
+
+          echo "Website URL: ${{ steps.infrastructure.outputs.website_url }}" \
+            >> $GITHUB_STEP_SUMMARY

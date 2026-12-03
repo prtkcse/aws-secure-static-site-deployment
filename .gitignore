@@ -1,0 +1,32 @@
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Environment variables
+.env
+.env.*
+
+# AWS credentials
+.aws/
+credentials
+
+# Terraform state (if added later)
+*.tfstate
+*.tfstate.*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
+temp/

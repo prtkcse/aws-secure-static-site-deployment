@@ -1,0 +1,240 @@
+
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  Bootstrap GitHub Actions OIDC authentication
+  and AWS deployment permissions.
+
+Parameters:
+
+  GitHubSubject:
+    Type: String
+    Description: >
+      Exact GitHub OIDC subject claim for the trusted repository
+      and main branch.
+
+  ProjectName:
+    Type: String
+    Default: secure-static-site
+
+  Environment:
+    Type: String
+    Default: dev
+
+Resources:
+
+  # -----------------------------------------
+  # GITHUB OIDC IDENTITY PROVIDER
+  # -----------------------------------------
+
+  GitHubOIDCProvider:
+
+    Type: AWS::IAM::OIDCProvider
+
+    Properties:
+
+      Url: https://token.actions.githubusercontent.com
+
+      ClientIdList:
+        - sts.amazonaws.com
+
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+
+  # -----------------------------------------
+  # GITHUB ACTIONS IAM ROLE
+  # -----------------------------------------
+
+  GitHubActionsDeploymentRole:
+
+    Type: AWS::IAM::Role
+
+    Properties:
+
+      RoleName: !Sub '${ProjectName}-${Environment}-deployment-role'
+
+      Description: IAM role assumed by GitHub Actions using OIDC.
+
+      MaxSessionDuration: 3600
+
+      AssumeRolePolicyDocument:
+
+        Version: '2012-10-17'
+
+        Statement:
+
+          - Effect: Allow
+
+            Principal:
+
+              Federated: !Ref GitHubOIDCProvider
+
+            Action:
+              - sts:AssumeRoleWithWebIdentity
+
+            Condition:
+
+              StringEquals:
+
+                token.actions.githubusercontent.com:aud:
+                  sts.amazonaws.com
+
+                token.actions.githubusercontent.com:sub:
+                  !Ref GitHubSubject
+
+      Policies:
+
+        - PolicyName: WebsiteDeploymentPermissions
+
+          PolicyDocument:
+
+            Version: '2012-10-17'
+
+            Statement:
+
+              # ---------------------------------
+              # CLOUDFORMATION OPERATIONS
+              # ---------------------------------
+
+              - Sid: CloudFormationDeployment
+
+                Effect: Allow
+
+                Action:
+
+                  - cloudformation:CreateStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:DeleteStack
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:ValidateTemplate
+
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:ListChangeSets
+
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ProjectName}-*/*'
+
+              # ---------------------------------
+              # S3 INFRASTRUCTURE MANAGEMENT
+              # ---------------------------------
+
+              - Sid: S3BucketManagement
+
+                Effect: Allow
+
+                Action:
+
+                  - s3:CreateBucket
+                  - s3:DeleteBucket
+                  - s3:GetBucketLocation
+                  - s3:GetBucketPolicy
+                  - s3:PutBucketPolicy
+                  - s3:DeleteBucketPolicy
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:GetBucketVersioning
+                  - s3:PutBucketVersioning
+                  - s3:GetBucketOwnershipControls
+                  - s3:PutBucketOwnershipControls
+                  - s3:GetEncryptionConfiguration
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutBucketTagging
+                  - s3:GetBucketTagging
+
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::securestatic-*'
+
+              # ---------------------------------
+              # CLOUDFRONT INFRASTRUCTURE
+              # ---------------------------------
+
+              - Sid: CloudFrontManagement
+
+                Effect: Allow
+
+                Action:
+
+                  - cloudfront:CreateDistribution
+                  - cloudfront:GetDistribution
+                  - cloudfront:GetDistributionConfig
+                  - cloudfront:UpdateDistribution
+                  - cloudfront:DeleteDistribution
+                  - cloudfront:CreateOriginAccessControl
+                  - cloudfront:GetOriginAccessControl
+                  - cloudfront:UpdateOriginAccessControl
+                  - cloudfront:DeleteOriginAccessControl
+                  - cloudfront:ListDistributions
+                  - cloudfront:ListOriginAccessControls
+
+                Resource: '*'
+
+              # ---------------------------------
+              # WEBSITE FILE UPLOAD
+              # ---------------------------------
+
+              - Sid: WebsiteObjectDeployment
+
+                Effect: Allow
+
+                Action:
+
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                  - s3:ListBucketVersions
+
+                Resource:
+
+                  - !Sub 'arn:${AWS::Partition}:s3:::securestatic-*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::securestatic-*/*'
+
+              # ---------------------------------
+              # CLOUDFRONT INVALIDATION
+              # ---------------------------------
+
+              - Sid: CloudFrontCacheInvalidation
+
+                Effect: Allow
+
+                Action:
+
+                  - cloudfront:CreateInvalidation
+                  - cloudfront:GetInvalidation
+                  - cloudfront:GetDistribution
+
+                Resource: '*'
+
+              # ---------------------------------
+              # ACCOUNT ID LOOKUP
+              # ---------------------------------
+
+              - Sid: AWSAccountInformation
+
+                Effect: Allow
+
+                Action:
+                  - sts:GetCallerIdentity
+
+                Resource: '*'
+
+Outputs:
+
+  DeploymentRoleArn:
+
+    Description: IAM role ARN used by GitHub Actions.
+
+    Value: !GetAtt GitHubActionsDeploymentRole.Arn
+
+  OIDCProviderArn:
+
+    Description: GitHub OIDC identity provider ARN.
+
+    Value: !Ref GitHubOIDCProvider
