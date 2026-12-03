@@ -1,0 +1,525 @@
+# Secure Static Website Deployment on AWS
+
+A secure, automated static website hosting solution using Amazon S3, Amazon CloudFront, AWS CloudFormation, IAM OpenID Connect (OIDC), and GitHub Actions.
+
+This project demonstrates how to design, provision, secure, and automatically deploy a static website on AWS using Infrastructure as Code and modern CI/CD practices.
+
+## Architecture Overview
+
+The solution uses a private Amazon S3 bucket as the website origin and Amazon CloudFront as the public content delivery layer.
+
+CloudFront accesses the S3 bucket through Origin Access Control (OAC), ensuring that the S3 bucket does not need public access.
+
+Infrastructure is provisioned using AWS CloudFormation, while GitHub Actions automates infrastructure deployment and website publishing using IAM OIDC authentication.
+
+### Architecture Diagram
+
+```mermaid
+flowchart TD
+    A["Developer"] --> B["GitHub Repository"]
+    B --> C["GitHub Actions"]
+    C --> D["Website Validation"]
+    D --> E["GitHub OIDC Token"]
+    E --> F["AWS STS"]
+    F --> G["IAM Deployment Role"]
+    G --> H["CloudFormation"]
+    H --> I["Private S3 Bucket"]
+    H --> J["CloudFront Distribution"]
+    J --> K["Origin Access Control"]
+    K --> I
+    G --> L["S3 Website Deployment"]
+    L --> I
+    G --> M["CloudFront Invalidation"]
+    N["Website Visitors"] --> J
+```
+
+## Key Features
+
+- Private S3 bucket with Block Public Access enabled.
+- CloudFront distribution with HTTPS redirection.
+- CloudFront Origin Access Control (OAC).
+- Distribution-specific S3 bucket policy.
+- AWS CloudFormation infrastructure provisioning.
+- GitHub Actions CI/CD automation.
+- IAM OIDC authentication without permanent AWS access keys.
+- Temporary AWS credentials using AWS STS.
+- Automated S3 synchronization.
+- Automated CloudFront cache invalidation.
+- HTML and JavaScript validation.
+- Custom 404 error page.
+- S3 versioning and server-side encryption.
+- CloudFormation stack outputs for dynamic resource discovery.
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| HTML5 | Website structure |
+| CSS3 | Website styling |
+| JavaScript | Frontend interactions |
+| Amazon S3 | Private website storage |
+| Amazon CloudFront | Global content delivery |
+| CloudFront OAC | Secure origin authentication |
+| AWS IAM | Identity and access management |
+| AWS STS | Temporary credentials |
+| OpenID Connect | GitHub-to-AWS federation |
+| AWS CloudFormation | Infrastructure as Code |
+| GitHub Actions | CI/CD automation |
+| AWS CLI | Infrastructure and deployment commands |
+| HTMLHint | HTML validation |
+| Prettier | Code formatting |
+
+## Repository Structure
+
+```text
+secure-static-site-deployment/
+│
+├── .github/
+│   └── workflows/
+│       ├── deploy.yml
+│       └── validate.yml
+│
+├── website/
+│   ├── index.html
+│   ├── about.html
+│   ├── contact.html
+│   ├── 404.html
+│   ├── css/
+│   │   └── styles.css
+│   ├── js/
+│   │   └── main.js
+│   └── assets/
+│       └── images/
+│
+├── infrastructure/
+│   ├── oidc-bootstrap.yml
+│   └── infrastructure.yml
+│
+├── scripts/
+│   ├── bootstrap.sh
+│   ├── deploy.sh
+│   └── destroy.sh
+│
+├── .gitignore
+├── .htmlhintrc
+├── .prettierrc.json
+└── README.md
+```
+
+## AWS Architecture Components
+
+### 1. Amazon S3
+
+Amazon S3 stores the static website files.
+
+Security configuration:
+
+- Block all public access.
+- Disable ACL-based permissions.
+- Enable bucket versioning.
+- Enable SSE-S3 encryption.
+- Allow CloudFront to read website objects.
+- Do not enable S3 static website hosting.
+
+The S3 bucket is configured as a regular S3 REST origin.
+
+### 2. Amazon CloudFront
+
+CloudFront distributes the website content globally.
+
+Configuration:
+
+- S3 REST endpoint as the origin.
+- Default root object: `index.html`.
+- HTTPS redirection.
+- GET and HEAD methods only.
+- AWS-managed CachingOptimized cache policy.
+- Compression enabled.
+- Custom 404 response handling.
+
+### 3. CloudFront Origin Access Control
+
+OAC secures communication between CloudFront and S3.
+
+Configuration:
+
+- Origin type: S3.
+- Signing behavior: always.
+- Signing protocol: SigV4.
+
+The S3 bucket policy grants `s3:GetObject` to the CloudFront service principal, restricted by the distribution's AWS source ARN.
+
+Direct public access to the bucket is not permitted.
+
+### 4. AWS IAM and OpenID Connect
+
+GitHub Actions authenticates to AWS using OIDC.
+
+Authentication flow:
+
+1. GitHub Actions requests a GitHub OIDC token.
+2. AWS STS receives the token.
+3. AWS validates the token against the GitHub OIDC identity provider.
+4. IAM evaluates the role trust policy.
+5. AWS STS issues temporary credentials.
+6. GitHub Actions uses those credentials to deploy AWS resources.
+
+No permanent AWS access keys are stored in GitHub repository secrets.
+
+The IAM trust policy restricts authentication to the configured repository identity and deployment branch.
+
+**Important:** GitHub's OIDC subject format can differ for repositories using immutable subject claims or GitHub Environments. Configure the exact subject claim generated by your repository.
+
+### 5. AWS CloudFormation
+
+Two CloudFormation templates are provided.
+
+**oidc-bootstrap.yml**
+
+Creates:
+
+- GitHub OIDC identity provider.
+- IAM deployment role.
+- Role trust policy.
+- IAM deployment permissions.
+
+This is bootstrapped once per AWS account and can subsequently be updated independently.
+
+**infrastructure.yml**
+
+Creates:
+
+- Private S3 bucket.
+- CloudFront Origin Access Control.
+- CloudFront distribution.
+- S3 bucket policy.
+
+CloudFormation outputs expose the S3 bucket name, distribution ID, CloudFront domain name, and website URL.
+
+## CI/CD Pipeline
+
+Two GitHub Actions workflows are implemented.
+
+### Website Validation
+
+File: `.github/workflows/validate.yml`
+
+Triggered by:
+
+- Push to main.
+- Pull request targeting main.
+- Manual execution.
+
+Validation steps:
+
+1. Checkout source code.
+2. Configure Node.js.
+3. Validate HTML using HTMLHint.
+4. Validate JavaScript syntax.
+5. Check formatting using Prettier.
+
+This workflow does not require AWS credentials.
+
+### AWS Deployment
+
+File: `.github/workflows/deploy.yml`
+
+Triggered by:
+
+- Push to main.
+- Manual execution.
+
+Deployment stages:
+
+1. Checkout repository.
+2. Request GitHub OIDC authentication.
+3. Assume the AWS IAM deployment role.
+4. Verify the AWS identity.
+5. Validate the CloudFormation template.
+6. Create or update AWS infrastructure.
+7. Retrieve CloudFormation outputs.
+8. Synchronize website files to S3.
+9. Create CloudFront cache invalidation.
+10. Wait for CloudFront distribution deployment.
+11. Verify website availability.
+12. Publish deployment summary.
+
+## Prerequisites
+
+Before deploying, ensure you have:
+
+- An AWS account.
+- AWS CLI v2.
+- A GitHub account.
+- Git installed.
+- Git Bash or WSL if developing on Windows.
+- An AWS IAM identity with sufficient bootstrap permissions.
+- A GitHub repository containing this project.
+
+AWS CLI configuration:
+
+```bash
+aws configure
+```
+
+Verify your local AWS identity:
+
+```bash
+aws sts get-caller-identity
+```
+
+## Initial AWS Setup
+
+### Step 1: Configure GitHub OIDC
+
+Update `scripts/bootstrap.sh` with your GitHub username and repository.
+
+Verify your repository's OIDC subject format before running the script.
+
+Execute:
+
+```bash
+bash scripts/bootstrap.sh
+```
+
+The script creates the OIDC identity provider and deployment IAM role.
+
+If the GitHub OIDC identity provider already exists in your account, reuse it instead of creating another one.
+
+### Step 2: Configure GitHub Repository Secret
+
+Navigate to:
+
+GitHub Repository → Settings → Secrets and variables → Actions.
+
+Create the following repository secret:
+
+| Secret | Description |
+|---|---|
+| AWS_DEPLOYMENT_ROLE_ARN | IAM deployment role ARN |
+
+The role ARN is displayed by the bootstrap script.
+
+No AWS access key or secret access key is required.
+
+### Step 3: Configure GitHub Environment
+
+Navigate to:
+
+Settings → Environments.
+
+Create:
+
+```text
+development
+```
+
+The deployment workflow references this environment.
+
+For production deployments, configure environment protection rules and approval requirements.
+
+## Deployment
+
+Push the project to the main branch:
+
+```bash
+git add .
+
+git commit -m "Initial secure AWS website deployment"
+
+git push origin main
+```
+
+GitHub Actions automatically executes the deployment workflow.
+
+Alternatively, execute the deployment manually:
+
+```bash
+bash scripts/deploy.sh
+```
+
+## Expected Deployment Output
+
+After successful deployment, CloudFormation provides the following outputs:
+
+| Output | Description |
+|---|---|
+| WebsiteBucketName | S3 bucket name |
+| CloudFrontDistributionId | CloudFront distribution ID |
+| CloudFrontDomainName | CloudFront domain |
+| WebsiteURL | Public website URL |
+
+Access the website through:
+
+```text
+https://<CLOUDFRONT_DOMAIN_NAME>
+```
+
+## Security Verification
+
+### Verify S3 Public Access Block
+
+```bash
+aws s3api get-public-access-block \
+  --bucket YOUR_BUCKET_NAME
+```
+
+### Verify S3 Bucket Policy
+
+```bash
+aws s3api get-bucket-policy \
+  --bucket YOUR_BUCKET_NAME
+```
+
+### Verify CloudFront Distribution
+
+```bash
+aws cloudfront get-distribution \
+  --id YOUR_DISTRIBUTION_ID
+```
+
+### Verify IAM Role
+
+```bash
+aws iam get-role \
+  --role-name secure-static-site-dev-deployment-role
+```
+
+### Verify AWS Identity in GitHub Actions
+
+```bash
+aws sts get-caller-identity
+```
+
+The workflow should authenticate using the assumed IAM role.
+
+### Test Direct S3 Access
+
+Attempt to access:
+
+```text
+https://YOUR_BUCKET_NAME.s3.ap-south-1.amazonaws.com/index.html
+```
+
+Expected response:
+
+```text
+403 AccessDenied
+```
+
+### Test CloudFront Access
+
+Access:
+
+```text
+https://YOUR_CLOUDFRONT_DOMAIN_NAME
+```
+
+Expected response:
+
+```text
+200 OK
+```
+
+This demonstrates that website visitors can access the content through CloudFront without requiring public S3 access.
+
+## Updating the Website
+
+Modify any file under the `website` directory.
+
+For example, update the landing page:
+
+```text
+website/index.html
+```
+
+Commit and push:
+
+```bash
+git add .
+
+git commit -m "Update website content"
+
+git push origin main
+```
+
+The deployment workflow automatically synchronizes the updated website and invalidates CloudFront cache.
+
+## Infrastructure Cleanup
+
+To remove the deployed website infrastructure:
+
+```bash
+bash scripts/destroy.sh
+```
+
+The script removes current website objects and deletes the main CloudFormation stack.
+
+**Important:** The S3 bucket uses a Retain deletion policy. It survives stack deletion. S3 versioning is enabled, so previous object versions and delete markers must also be removed before deleting the bucket manually.
+
+The separate OIDC bootstrap stack is not deleted by this script.
+
+Do not remove the OIDC provider or IAM role if other repositories or workflows depend on them.
+
+## Cost Considerations
+
+This project uses AWS resources that can incur charges.
+
+Potential cost components:
+
+- Amazon S3 storage and requests.
+- Amazon CloudFront data transfer and requests.
+- CloudFront invalidations beyond the free allowance.
+- AWS CloudFormation has no additional charge for stack operations.
+- IAM and OIDC provider configuration do not have an additional service fee.
+
+CloudFront and S3 charges depend on traffic, storage, request volume, and applicable regional pricing.
+
+Use the AWS Pricing Calculator before running this project for extended periods.
+
+Delete unused resources after experimentation.
+
+## Future Enhancements
+
+The project can be extended with:
+
+- Custom domain integration using Route 53.
+- HTTPS certificate using AWS Certificate Manager.
+- Separate development, test, and production environments.
+- GitHub deployment approvals.
+- CloudFront response headers policy.
+- AWS WAF integration.
+- S3 access logging.
+- CloudFront standard access logging.
+- Security scanning using Checkov or cfn-lint.
+- Lighthouse performance checks.
+- HTML and accessibility testing.
+- Blue-green website releases.
+- Versioned asset deployment.
+- CloudFormation change-set approval before production deployment.
+- CloudWatch monitoring and alarms.
+
+## Skills Demonstrated
+
+This project demonstrates practical knowledge of:
+
+- AWS infrastructure provisioning.
+- Amazon S3 security.
+- CloudFront distribution architecture.
+- CloudFront Origin Access Control.
+- AWS IAM policies and trust relationships.
+- OpenID Connect federation.
+- AWS STS temporary credentials.
+- Infrastructure as Code.
+- AWS CloudFormation.
+- GitHub Actions CI/CD.
+- Secure automated deployments.
+- CDN caching and invalidation.
+- Website validation and deployment verification.
+
+## Project Objective
+
+The objective is to demonstrate how a secure, scalable static website hosting architecture can be implemented using AWS managed services and automated through GitHub Actions.
+
+The solution eliminates long-lived AWS credentials from the CI/CD pipeline, enforces private S3 origin access, and provisions infrastructure through repeatable CloudFormation templates.
+
